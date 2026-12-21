@@ -4,7 +4,8 @@
   import { settings } from 'src/settings/settings.svelte';
   import type { Tab, OnTabSelectedFn } from 'src/types/types';
   import { error } from 'src/utils/logging';
-  import { getContext, onMount, type Snippet } from 'svelte';
+  import { observeResize } from 'src/features/resize-observation/attachments';
+  import { getContext, onMount, tick, untrack, type Snippet } from 'svelte';
   import type { ClassValue } from 'svelte/elements';
   import { SvelteSet } from 'svelte/reactivity';
 
@@ -25,6 +26,7 @@
     sheet?: any;
     tabContext?: Record<string, any>;
     showIcons?: boolean;
+    shrinkToFit?: boolean;
   }
 
   let {
@@ -39,6 +41,7 @@
     sheet,
     tabContext = {},
     showIcons = true,
+    shrinkToFit = false,
   }: Props = $props();
 
   const onTabSelectedContextFn = getContext<OnTabSelectedFn>(
@@ -116,12 +119,69 @@
   });
 
   let itemCountContext = $derived({ ...tabContext, document: sheet.document });
+
+  let compactTabs = $state(false);
+  let clippedTabIds = new SvelteSet<string>();
+  let defaultGapSizePx = 0;
+
+  function updateCompact() {
+    if (!nav) {
+      return;
+    }
+
+    const style = getComputedStyle(nav);
+    if (!compactTabs) {
+      defaultGapSizePx = parseFloat(style.columnGap) || 0;
+    }
+
+    const tabElements = Array.from(nav.children) as HTMLElement[];
+    const labelsWidth = tabElements.reduce(
+      (sum, el) => sum + el.scrollWidth, // the full width
+      0,
+    );
+    const neededWidth =
+      labelsWidth + defaultGapSizePx * Math.max(tabElements.length - 1, 0);
+    const availableWidth =
+      nav.clientWidth -
+      parseFloat(style.paddingInlineStart) -
+      parseFloat(style.paddingInlineEnd);
+
+    compactTabs = neededWidth > availableWidth;
+
+    // Wait for the tabs to render before clipping.
+    tick().then(updateClippedTabs);
+  }
+
+  function updateClippedTabs() {
+    clippedTabIds.clear();
+    if (!compactTabs || !nav) {
+      return;
+    }
+
+    for (const el of nav.querySelectorAll<HTMLElement>('[data-tab-id]')) {
+      if (el.scrollWidth > el.clientWidth && el.dataset.tabId) {
+        clippedTabIds.add(el.dataset.tabId);
+      }
+    }
+  }
+
+  // Account for tabs changing from world / settings changes.
+  $effect(() => {
+    if (shrinkToFit && tabs) {
+      untrack(updateCompact);
+    }
+  });
 </script>
 
 <div
   role="tablist"
-  class={['tidy-tabs', cssClass, { vertical: orientation === 'vertical' }]}
+  class={[
+    'tidy-tabs',
+    cssClass,
+    { vertical: orientation === 'vertical', compactTabs },
+  ]}
   bind:this={nav}
+  {@attach shrinkToFit && observeResize(updateCompact)}
 >
   {#each tabs as tab, i (tab.id)}
     {const title = $derived(localize(tab.title))}
@@ -143,6 +203,7 @@
           CONSTANTS.TAB_OPTION_CLASS,
           {
             active: tabIsSelected,
+            clipped: clippedTabIds.has(tab.id),
             ['first-tab']: i === 0,
             ['no-border-on-last-tab']: !tabEnd && i === tabs.length - 1,
           },
