@@ -37,7 +37,7 @@
     min-inline-size: 0; /* Allow shrinking label widths */
 
     &[data-compact] {
-      gap: var(--t5e-size-3x);
+      gap: 0.875rem;
 
       > .tab-option {
         min-inline-size: 2rem;
